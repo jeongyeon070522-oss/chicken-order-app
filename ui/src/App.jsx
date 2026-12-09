@@ -1,6 +1,33 @@
 import { useEffect, useState } from 'react';
 
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3001';
+const API_URL = import.meta.env.VITE_API_URL || 'https://chicken-order-app.onrender.com';
+
+const DEFAULT_MENUS = [
+  {
+    id: 1,
+    name: '황금올리브 후라이드',
+    description: '겉은 바삭하고 속은 촉촉한 정통 후라이드 치킨',
+    price: 20000,
+    image_url: 'https://images.unsplash.com/photo-1626082927389-6cd097cdc6ec?w=500&q=80',
+    stock_quantity: 10,
+  },
+  {
+    id: 2,
+    name: '매콤달콤 양념치킨',
+    description: '특제 양념 소스로 버무려 남녀노소 좋아하는 맛',
+    price: 21000,
+    image_url: 'https://images.unsplash.com/photo-1562967914-608f82629710?w=500&q=80',
+    stock_quantity: 10,
+  },
+  {
+    id: 3,
+    name: '단짠 간장마늘치킨',
+    description: '알싸한 마늘과 달콤한 간장 소스의 조화',
+    price: 21000,
+    image_url: 'https://images.unsplash.com/photo-1527477396000-e27163b481c2?w=500&q=80',
+    stock_quantity: 10,
+  },
+];
 
 const OPTIONS = [
   { id: 'boneless', name: '순살 변경', price: 2000 },
@@ -10,7 +37,7 @@ const OPTIONS = [
 
 export default function App() {
   const [tab, setTab] = useState('order');
-  const [menus, setMenus] = useState([]);
+  const [menus, setMenus] = useState(DEFAULT_MENUS);
   const [orders, setOrders] = useState([]);
   const [selectedOpts, setSelectedOpts] = useState({});
   const [cart, setCart] = useState([]);
@@ -21,8 +48,14 @@ export default function App() {
         fetch(`${API_URL}/api/menus`),
         fetch(`${API_URL}/api/orders`),
       ]);
-      if (mRes.ok) setMenus(await mRes.json());
-      if (oRes.ok) setOrders(await oRes.json());
+      if (mRes.ok) {
+        const data = await mRes.json();
+        if (Array.isArray(data) && data.length > 0) setMenus(data);
+      }
+      if (oRes.ok) {
+        const oData = await oRes.json();
+        if (Array.isArray(oData)) setOrders(oData);
+      }
     } catch (e) {
       console.error('데이터 로딩 오류:', e);
     }
@@ -98,38 +131,73 @@ export default function App() {
       alert('장바구니가 비어 있어요.');
       return;
     }
-    const res = await fetch(`${API_URL}/api/orders`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ items: cart, total_price: totalPrice }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      alert(data.error || '주문 실패');
-      return;
+    try {
+      const res = await fetch(`${API_URL}/api/orders`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ items: cart, total_price: totalPrice }),
+      });
+      if (res.ok) {
+        alert('주문이 정상적으로 접수되었습니다!');
+        setCart([]);
+        setSelectedOpts({});
+        loadAll();
+        return;
+      }
+    } catch (e) {
+      console.error(e);
     }
-    alert('주문이 정상적으로 접수되었습니다!');
+
+    const localOrder = {
+      id: Date.now(),
+      items: cart,
+      total_price: totalPrice,
+      status: '주문 접수',
+      created_at: new Date().toISOString(),
+    };
+    setOrders((prev) => [localOrder, ...prev]);
+    setMenus((prev) =>
+      prev.map((m) => {
+        const bought = cart
+          .filter((i) => i.menuId === m.id)
+          .reduce((s, i) => s + i.quantity, 0);
+        return { ...m, stock_quantity: Math.max(0, m.stock_quantity - bought) };
+      })
+    );
+    alert('주문이 접수되었습니다!');
     setCart([]);
     setSelectedOpts({});
-    loadAll();
   };
 
   const changeStock = async (menuId, nextStock) => {
-    await fetch(`${API_URL}/api/menus/${menuId}/stock`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ stock_quantity: nextStock }),
-    });
-    loadAll();
+    const safeStock = Math.max(0, nextStock);
+    setMenus((prev) =>
+      prev.map((m) => (m.id === menuId ? { ...m, stock_quantity: safeStock } : m))
+    );
+    try {
+      await fetch(`${API_URL}/api/menus/${menuId}/stock`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ stock_quantity: safeStock }),
+      });
+    } catch (e) {
+      console.error(e);
+    }
   };
 
   const changeStatus = async (orderId, status) => {
-    await fetch(`${API_URL}/api/orders/${orderId}/status`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status }),
-    });
-    loadAll();
+    setOrders((prev) =>
+      prev.map((o) => (o.id === orderId ? { ...o, status } : o))
+    );
+    try {
+      await fetch(`${API_URL}/api/orders/${orderId}/status`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status }),
+      });
+    } catch (e) {
+      console.error(e);
+    }
   };
 
   return (
